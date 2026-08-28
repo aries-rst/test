@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Моё древо</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  :root{
+    --paper:#e9e1cd; --paper-2:#ddd2b3; --ink:#2c241c; --ink-soft:#6b5d4a;
+    --line-soft:#b79a6c; --card:#faf6ea; --wine:#7a3030; --gold:#a9813f;
+    --male:#4c6270; --female:#a2555a;
+    --safe-top:env(safe-area-inset-top,0px); --safe-bottom:env(safe-area-inset-bottom,0px);
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{
+    margin:0; padding:0; height:100%;
+    background:radial-gradient(ellipse at top, #f1e9d4 0%, var(--paper) 55%, var(--paper-2) 100%);
+    color:var(--ink); font-family:'Inter', sans-serif;
+    overscroll-behavior:none;
+  }
+  header{
+    position:sticky; top:0; z-index:20;
+    padding:calc(14px + var(--safe-top)) 16px 12px;
+    background:rgba(233,225,205,.92); backdrop-filter:blur(6px);
+    border-bottom:1px solid var(--line-soft);
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  header h1{ font-family:'Cormorant Garamond', serif; font-size:20px; margin:0; font-weight:700; }
+  header .count{ font-size:12px; color:var(--ink-soft); }
+
+  .stage{ overflow:auto; padding:24px 20px 140px; -webkit-overflow-scrolling:touch; }
+
+  .tree-inner{ position:relative; width:max-content; min-width:100%; }
+  #connectors{ position:absolute; inset:0; pointer-events:none; overflow:visible; }
+  .tree, .tree ul, .tree li{ margin:0; padding:0; list-style:none; }
+  .tree{ display:flex; justify-content:center; }
+  .tree ul{ display:flex; gap:10px; padding-top:40px; }
+  .tree li{ position:relative; display:flex; flex-direction:column; align-items:center; }
+
+  .unit-box{
+    background:var(--card); border:1px solid var(--line-soft); border-radius:12px;
+    width:132px; box-shadow:0 2px 6px rgba(43,32,16,.1); overflow:hidden;
+  }
+  .person-row{
+    display:flex; align-items:center; gap:7px; padding:7px 8px;
+    border-left:3px solid var(--gold);
+  }
+  .person-row[data-sex="m"]{ border-left-color:var(--male); }
+  .person-row[data-sex="f"]{ border-left-color:var(--female); }
+  .person-row.active{ background:rgba(169,129,63,.14); }
+  .spouse-divider{ height:1px; margin:0 8px; background:rgba(43,32,16,.08); }
+  .avatar{
+    width:30px; height:30px; border-radius:50%; flex:0 0 auto;
+    background-size:cover; background-position:center;
+    border:1px solid rgba(0,0,0,.08);
+  }
+  .name-block{ min-width:0; flex:1 1 auto; }
+  .name-block .full-name{
+    font-family:'Cormorant Garamond', serif; font-weight:600; font-size:13.5px; line-height:1.18; color:var(--ink);
+    overflow-wrap:break-word;
+  }
+  .name-block .years{ font-size:9.5px; color:var(--ink-soft); margin-top:1px; }
+  .add-chip{
+    display:block; width:100%; text-align:center; padding:4px 0 5px; font-size:16px;
+    color:var(--gold); border-top:1px dashed var(--line-soft); background:transparent; cursor:pointer;
+  }
+
+  .empty-state{
+    text-align:center; padding:60px 30px; color:var(--ink-soft);
+  }
+  .empty-state h2{ font-family:'Cormorant Garamond', serif; font-size:24px; color:var(--ink); margin-bottom:8px; }
+  .empty-state button{
+    margin-top:18px; padding:12px 22px; border-radius:999px; border:none;
+    background:var(--wine); color:#fff; font-size:15px; font-weight:600;
+  }
+
+  .fab-bar{
+    position:fixed; left:0; right:0; bottom:0; z-index:30;
+    padding:10px 16px calc(12px + var(--safe-bottom));
+    background:rgba(233,225,205,.95); backdrop-filter:blur(6px);
+    border-top:1px solid var(--line-soft);
+    display:flex; gap:10px;
+  }
+  .fab-bar button{
+    flex:1; padding:13px 0; border-radius:12px; border:1px solid var(--line-soft);
+    font-size:14.5px; font-weight:600; background:var(--card); color:var(--ink);
+  }
+  .fab-bar button.primary{ background:var(--wine); color:#fff; border-color:var(--wine); }
+
+  /* ---- modal sheet ---- */
+  .sheet-overlay{
+    position:fixed; inset:0; background:rgba(30,22,12,.4); z-index:50;
+    opacity:0; pointer-events:none; transition:opacity .18s ease;
+  }
+  .sheet-overlay.show{ opacity:1; pointer-events:auto; }
+  .sheet{
+    position:fixed; left:0; right:0; bottom:0; z-index:51;
+    background:var(--paper); border-radius:18px 18px 0 0;
+    padding:18px 18px calc(20px + var(--safe-bottom));
+    max-height:86vh; overflow-y:auto;
+    transform:translateY(100%); transition:transform .22s ease;
+    box-shadow:0 -10px 40px rgba(30,22,12,.3);
+  }
+  .sheet.show{ transform:translateY(0); }
+  .sheet h3{ font-family:'Cormorant Garamond', serif; font-size:20px; margin:0 0 14px; }
+  .sheet label{ display:block; font-size:12.5px; color:var(--ink-soft); margin:12px 0 5px; }
+  .sheet input[type=text], .sheet input[type=date], .sheet select{
+    width:100%; padding:11px 12px; border-radius:10px; border:1px solid var(--line-soft);
+    background:var(--card); font-size:15px; color:var(--ink); font-family:inherit;
+  }
+  .sheet .row2{ display:flex; gap:10px; }
+  .sheet .row2 > *{ flex:1; }
+  .sheet .checkbox-row{ display:flex; align-items:center; gap:8px; margin-top:12px; }
+  .sheet .checkbox-row input{ width:18px; height:18px; }
+  .photo-picker{
+    display:flex; align-items:center; gap:12px; margin-top:12px;
+  }
+  .photo-preview{
+    width:56px; height:56px; border-radius:50%; background-size:cover; background-position:center;
+    border:1px solid var(--line-soft); flex:0 0 auto; background-color:var(--card);
+  }
+  .photo-picker button{
+    padding:9px 14px; border-radius:10px; border:1px solid var(--line-soft); background:var(--card); font-size:13.5px;
+  }
+  .sheet .actions{ display:flex; gap:10px; margin-top:20px; }
+  .sheet .actions button{ flex:1; padding:13px 0; border-radius:12px; border:none; font-size:15px; font-weight:600; }
+  .sheet .actions .save{ background:var(--wine); color:#fff; }
+  .sheet .actions .cancel{ background:var(--card); color:var(--ink); border:1px solid var(--line-soft); }
+  .sheet .actions .delete{ background:transparent; color:#a33; border:1px solid #a33; }
+  .hint-line{ font-size:12px; color:var(--ink-soft); margin-top:4px; }
+
+  .paper-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+  .paper-opt{
+    padding:10px; border-radius:10px; border:1px solid var(--line-soft); background:var(--card);
+    font-size:13px; text-align:left;
+  }
+  .paper-opt.selected{ border-color:var(--wine); background:rgba(122,48,48,.08); }
+  .paper-opt b{ display:block; font-family:'Cormorant Garamond', serif; font-size:16px; }
+  .capacity-note{
+    margin-top:12px; padding:10px 12px; border-radius:10px; font-size:13px;
+    background:rgba(169,129,63,.12); border:1px solid var(--line-soft);
+  }
+  .capacity-note.warn{ background:rgba(163,51,51,.1); border-color:#a33; color:#7a2222; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Моё древо</h1>
+  <div class="count" id="countLabel"></div>
+</header>
+
+<div class="stage" id="stage">
+  <div class="empty-state" id="emptyState">
+    <h2>Пока пусто</h2>
+    <div>Добавьте первого человека — с него начнётся древо</div>
+    <button onclick="openAddForm(null,null)">+ Добавить человека</button>
+  </div>
+  <div class="tree-inner" id="treeInner" style="display:none">
+    <svg id="connectors"></svg>
+    <ul class="tree" id="treeRoot"></ul>
+  </div>
+</div>
+
+<div class="fab-bar" id="fabBar" style="display:none">
+  <button onclick="openExport()">Печать / Экспорт</button>
+  <button class="primary" onclick="openAddForm(null,null)">+ Человек</button>
+</div>
+
+<div class="sheet-overlay" id="overlay" onclick="closeSheets()"></div>
+
+<!-- ---- форма добавления/редактирования ---- -->
+<div class="sheet" id="personSheet">
+  <h3 id="personSheetTitle">Новый человек</h3>
+
+  <div id="relationBlock" style="display:none">
+    <label>Кем приходится</label>
+    <select id="relationSelect" onchange="onRelationChange()">
+      <option value="child">Ребёнок</option>
+      <option value="spouse">Супруг(а)</option>
+      <option value="parent">Родитель</option>
+    </select>
+    <div class="hint-line" id="relationAnchorLabel"></div>
+  </div>
+
+  <label>ФИО</label>
+  <input type="text" id="fName" placeholder="Иванов Пётр Григорьевич">
+
+  <div class="row2">
+    <div>
+      <label>Пол</label>
+      <select id="fSex">
+        <option value="m">Мужской</option>
+        <option value="f">Женский</option>
+      </select>
+    </div>
+    <div>
+      <label>Дата рождения</label>
+      <input type="date" id="fBirth">
+    </div>
+  </div>
+
+  <div class="checkbox-row">
+    <input type="checkbox" id="fDeceased" onchange="document.getElementById('deathWrap').style.display=this.checked?'block':'none'">
+    <label style="margin:0" for="fDeceased">Умер(ла)</label>
+  </div>
+  <div id="deathWrap" style="display:none">
+    <label>Дата смерти</label>
+    <input type="date" id="fDeath">
+  </div>
+
+  <div class="photo-picker">
+    <div class="photo-preview" id="photoPreview"></div>
+    <button onclick="document.getElementById('photoInput').click()">Выбрать фото</button>
+    <input type="file" id="photoInput" accept="image/*" style="display:none" onchange="onPhotoSelected(event)">
+  </div>
+  <div class="hint-line">Фото сжимается автоматически для экономии места</div>
+
+  <div class="actions">
+    <button class="cancel" onclick="closeSheets()">Отмена</button>
+    <button class="save" onclick="savePerson()">Сохранить</button>
+  </div>
+  <div class="actions" id="deleteRow" style="display:none">
+    <button class="delete" style="width:100%" onclick="deleteCurrentPerson()">Удалить человека</button>
+  </div>
+</div>
+
+<!-- ---- экспорт/печать ---- -->
+<div class="sheet" id="exportSheet">
+  <h3>Экспорт для печати</h3>
+  <label>Формат бумаги</label>
+  <div class="paper-grid" id="paperGrid"></div>
+  <div class="capacity-note" id="capacityNote"></div>
+  <div class="actions">
+    <button class="cancel" onclick="closeSheets()">Закрыть</button>
+    <button class="save" onclick="exportPDF()">Скачать PDF</button>
+  </div>
+  <div class="actions">
+    <button class="cancel" style="width:100%" onclick="exportPNG()">Скачать PNG (для соцсетей)</button>
+  </div>
+</div>
+
+<script>
+/* ===================== хранение ===================== */
+const STORAGE_KEY = 'family_tree_trial_v1';
+
+function loadState(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(raw) return JSON.parse(raw);
+  }catch(e){}
+  return { rootId:null, nodes:{} }; // nodes[id] = { id, people:[person, person?], parentNodeId, childIds:[] }
+}
+function saveState(){
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  catch(e){ console.warn('Не удалось сохранить данные локально:', e); }
+}
+
+let state = loadState();
+let uidCounter = Date.now();
+function uid(){ return 'n' + (uidCounter++); }
+
+/* ===================== форма: состояние редактирования ===================== */
+let formMode = null;      // 'new' | 'edit'
+let formAnchorNodeId = null;  // узел, к которому добавляем (для new)
+let formEditNodeId = null;    // узел редактируемого человека (для edit)
+let formEditSlot = null;      // 0 или 1 — какой человек в узле (для edit/спутник)
+let formPhotoDataUrl = null;
+
+function openAddForm(anchorNodeId, _unused){
+  formMode = 'new';
+  formAnchorNodeId = anchorNodeId;
+  formEditNodeId = null;
+  formPhotoDataUrl = null;
+  document.getElementById('personSheetTitle').textContent = 'Новый человек';
+  document.getElementById('fName').value = '';
+  document.getElementById('fSex').value = 'm';
+  document.getElementById('fBirth').value = '';
+  document.getElementById('fDeceased').checked = false;
+  document.getElementById('fDeath').value = '';
+  document.getElementById('deathWrap').style.display = 'none';
+  document.getElementById('photoPreview').style.backgroundImage = '';
+  document.getElementById('deleteRow').style.display = 'none';
+
+  const relationBlock = document.getElementById('relationBlock');
+  if(anchorNodeId === null){
+    relationBlock.style.display = 'none';
+  } else {
+    relationBlock.style.display = 'block';
+    const anchor = state.nodes[anchorNodeId];
+    const anchorName = anchor.people[0].name || '(без имени)';
+    document.getElementById('relationAnchorLabel').textContent = 'относительно: ' + anchorName;
+    const sel = document.getElementById('relationSelect');
+    // "супруг" доступен только если в узле пока один человек
+    const spouseOpt = sel.querySelector('option[value="spouse"]');
+    spouseOpt.disabled = anchor.people.length >= 2;
+    // "родитель" доступен только если это корень и у корня ещё нет родителя
+    const parentOpt = sel.querySelector('option[value="parent"]');
+    parentOpt.disabled = !(anchorNodeId === state.rootId && !anchor.parentNodeId);
+    sel.value = 'child';
+  }
+  showSheet('personSheet');
+}
+
+function openEditForm(nodeId, slot){
+  formMode = 'edit';
+  formEditNodeId = nodeId;
+  formEditSlot = slot;
+  const p = state.nodes[nodeId].people[slot];
+  formPhotoDataUrl = p.photo || null;
+  document.getElementById('personSheetTitle').textContent = 'Редактировать';
+  document.getElementById('relationBlock').style.display = 'none';
+  document.getElementById('fName').value = p.name || '';
+  document.getElementById('fSex').value = p.sex || 'm';
+  document.getElementById('fBirth').value = p.birth || '';
+  document.getElementById('fDeceased').checked = !!p.death;
+  document.getElementById('fDeath').value = p.death || '';
+  document.getElementById('deathWrap').style.display = p.death ? 'block' : 'none';
+  document.getElementById('photoPreview').style.backgroundImage = p.photo ? `url('${p.photo}')` : '';
+  document.getElementById('deleteRow').style.display = 'block';
+  showSheet('personSheet');
+}
+
+function onRelationChange(){} // зарезервировано
+
+function onPhotoSelected(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = function(ev){
+    const img = new Image();
+    img.onload = function(){
+      const maxDim = 320;
+      let w = img.width, h = img.height;
+      if(w > h && w > maxDim){ h = h*maxDim/w; w = maxDim; }
+      else if(h > maxDim){ w = w*maxDim/h; h = maxDim; }
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      formPhotoDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      document.getElementById('photoPreview').style.backgroundImage = `url('${formPhotoDataUrl}')`;
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function savePerson(){
+  const name = document.getElementById('fName').value.trim();
+  if(!name){ alert('Введите ФИО'); return; }
+  const person = {
+    name,
+    sex: document.getElementById('fSex').value,
+    birth: document.getElementById('fBirth').value || null,
+    death: document.getElementById('fDeceased').checked ? (document.getElementById('fDeath').value || null) : null,
+    photo: formPhotoDataUrl
+  };
+
+  if(formMode === 'edit'){
+    state.nodes[formEditNodeId].people[formEditSlot] = person;
+  } else {
+    if(formAnchorNodeId === null){
+      // самый первый человек — становится корнем
+      const id = uid();
+      state.nodes[id] = { id, people:[person], parentNodeId:null, childIds:[] };
+      state.rootId = id;
+    } else {
+      const relation = document.getElementById('relationSelect').value;
+      const anchor = state.nodes[formAnchorNodeId];
+      if(relation === 'spouse'){
+        anchor.people[1] = person;
+      } else if(relation === 'child'){
+        const id = uid();
+        state.nodes[id] = { id, people:[person], parentNodeId:formAnchorNodeId, childIds:[] };
+        anchor.childIds.push(id);
+      } else if(relation === 'parent'){
+        const id = uid();
+        state.nodes[id] = { id, people:[person], parentNodeId:null, childIds:[formAnchorNodeId] };
+        anchor.parentNodeId = id;
+        state.rootId = id;
+      }
+    }
+  }
+  saveState();
+  closeSheets();
+  render();
+}
+
+function deleteCurrentPerson(){
+  if(!confirm('Удалить этого человека? Если это единственный человек в карточке и у него есть дети — их придётся удалить отдельно вручную.')) return;
+  const node = state.nodes[formEditNodeId];
+  if(node.people.length === 2){
+    node.people.splice(formEditSlot,1);
+  } else {
+    // удаляем весь узел, только если у него нет детей (иначе теряем структуру)
+    if(node.childIds.length > 0){
+      alert('У этого человека есть дети в древе — сначала удалите их, либо оставьте карточку с пустым именем.');
+      closeSheets();
+      return;
+    }
+    if(node.parentNodeId){
+      const parent = state.nodes[node.parentNodeId];
+      parent.childIds = parent.childIds.filter(id=>id!==node.id);
+    } else if(state.rootId === node.id){
+      state.rootId = null;
+    }
+    delete state.nodes[node.id];
+  }
+  saveState();
+  closeSheets();
+  render();
+}
+
+/* ===================== модалки ===================== */
+function showSheet(id){
+  document.getElementById('overlay').classList.add('show');
+  document.getElementById(id).classList.add('show');
+}
+function closeSheets(){
+  document.getElementById('overlay').classList.remove('show');
+  document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('show'));
+}
+
+/* ===================== рендер дерева ===================== */
+function fmtDate(iso){
+  if(!iso) return null;
+  const [y,m,d] = iso.split('-').map(Number);
+  const MONTHS = ["янв","фев","мар","апр","май","июн","июл","авг","сен","окт","ноя","дек"];
+  return `${d} ${MONTHS[m-1]} ${y}`;
+}
+function lifespan(p){
+  const b = fmtDate(p.birth), d = fmtDate(p.death);
+  if(b && d) return `${b} — ${d}`;
+  if(b) return `род. ${b}`;
+  if(p.death === undefined || p.death === null) return '';
+  return '';
+}
+function avatarStyleFor(p){
+  if(p.photo) return `background-image:url('${p.photo}')`;
+  const seed = [...p.name].reduce((h,c)=> (Math.imul(31,h)+c.charCodeAt(0))|0, 0);
+  const hue = Math.abs(seed) % 360;
+  return `background:hsl(${hue} 30% 78%)`;
+}
+
+let personCounter = 0;
+function unitHTML(node){
+  const rowsHTML = node.people.map((p,i)=>{
+    const years = lifespan(p);
+    return `<div class="person-row" data-sex="${p.sex||''}" onclick="openEditForm('${node.id}',${i})">
+      <div class="avatar" style="${avatarStyleFor(p)}"></div>
+      <div class="name-block">
+        <div class="full-name">${p.name}</div>
+        ${years?`<div class="years">${years}</div>`:''}
+      </div>
+    </div>`;
+  }).join(node.people.length===2 ? `<div class="spouse-divider"></div>` : '');
+
+  return `<div class="unit-box" data-node="${node.id}">
+      ${rowsHTML}
+      <div class="add-chip" onclick="openAddForm('${node.id}')">+</div>
+    </div>`;
+}
+
+function renderNodeInner(node){
+  let html = unitHTML(node);
+  if(node.childIds.length){
+    html += `<ul>${node.childIds.map(cid=>`<li>${renderNodeInner(state.nodes[cid])}</li>`).join('')}</ul>`;
+  }
+  return html;
+}
+
+function render(){
+  const empty = document.getElementById('emptyState');
+  const treeInner = document.getElementById('treeInner');
+  const fabBar = document.getElementById('fabBar');
+  const countLabel = document.getElementById('countLabel');
+  const total = Object.values(state.nodes).reduce((s,n)=>s+n.people.length,0);
+  countLabel.textContent = total ? `${total} чел.` : '';
+
+  if(!state.rootId || !state.nodes[state.rootId]){
+    empty.style.display='block'; treeInner.style.display='none'; fabBar.style.display='none';
+    return;
+  }
+  empty.style.display='none'; treeInner.style.display='block'; fabBar.style.display='flex';
+  document.getElementById('treeRoot').innerHTML = `<li>${renderNodeInner(state.nodes[state.rootId])}</li>`;
+  scheduleDraw();
+}
+
+/* ===================== точные направляющие (тот же приём, что в десктоп-версии) ===================== */
+const svg = document.getElementById('connectors');
+const treeInnerEl = document.getElementById('treeInner');
+const NS = 'http://www.w3.org/2000/svg';
+function addLine(x1,y1,x2,y2){
+  const line = document.createElementNS(NS,'line');
+  line.setAttribute('x1',x1); line.setAttribute('y1',y1);
+  line.setAttribute('x2',x2); line.setAttribute('y2',y2);
+  line.style.stroke = '#b79a6c'; /* совпадает с --line-soft; захардкожено для надёжного экспорта в html2canvas */
+  line.setAttribute('stroke-width','2');
+  line.setAttribute('stroke-linecap','round');
+  svg.appendChild(line);
+}
+function drawConnectors(){
+  svg.innerHTML='';
+  const w = treeInnerEl.scrollWidth, h = treeInnerEl.scrollHeight;
+  svg.setAttribute('width',w); svg.setAttribute('height',h); svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+  const base = treeInnerEl.getBoundingClientRect();
+  document.querySelectorAll('#treeRoot li').forEach(li=>{
+    const box = li.querySelector(':scope > .unit-box');
+    const childUl = li.querySelector(':scope > ul');
+    if(!box || !childUl) return;
+    const br = box.getBoundingClientRect();
+    const px = br.left+br.width/2-base.left, py = br.bottom-base.top;
+    const pts = Array.from(childUl.children).map(cli=>{
+      const cb = cli.querySelector(':scope > .unit-box').getBoundingClientRect();
+      return { x: cb.left+cb.width/2-base.left, y: cb.top-base.top };
+    });
+    if(!pts.length) return;
+    const elbow = (py+pts[0].y)/2;
+    addLine(px,py,px,elbow);
+    if(pts.length===1){
+      addLine(px,elbow,pts[0].x,elbow);
+      addLine(pts[0].x,elbow,pts[0].x,pts[0].y);
+    } else {
+      const xs = pts.map(p=>p.x);
+      addLine(Math.min(...xs),elbow,Math.max(...xs),elbow);
+      pts.forEach(p=>addLine(p.x,elbow,p.x,p.y));
+    }
+  });
+}
+function scheduleDraw(){ requestAnimationFrame(()=>requestAnimationFrame(drawConnectors)); }
+window.addEventListener('resize', scheduleDraw);
+if(document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleDraw);
+new ResizeObserver(scheduleDraw).observe(treeInnerEl);
+
+/* ===================== экспорт / печать ===================== */
+const PAPERS = [
+  { id:'a4p', label:'A4', sub:'портрет', w:210, h:297 },
+  { id:'a4l', label:'A4', sub:'альбом',  w:297, h:210 },
+  { id:'a3p', label:'A3', sub:'портрет', w:297, h:420 },
+  { id:'a3l', label:'A3', sub:'альбом',  w:420, h:297 },
+  { id:'a2p', label:'A2', sub:'портрет', w:420, h:594 },
+  { id:'a2l', label:'A2', sub:'альбом',  w:594, h:420 },
+];
+let selectedPaper = PAPERS[0];
+
+function openExport(){
+  const grid = document.getElementById('paperGrid');
+  grid.innerHTML = PAPERS.map(p=>`
+    <button class="paper-opt ${p.id===selectedPaper.id?'selected':''}" onclick="selectPaper('${p.id}')">
+      <b>${p.label}</b>${p.sub}
+    </button>`).join('');
+  updateCapacityNote();
+  showSheet('exportSheet');
+}
+function selectPaper(id){
+  selectedPaper = PAPERS.find(p=>p.id===id);
+  openExport();
+}
+function updateCapacityNote(){
+  // грубая оценка: карточка ~34x18мм на печати + отступы, оцениваем по самой широкой генерации
+  const genWidths = {};
+  function walk(node, depth){
+    genWidths[depth] = (genWidths[depth]||0) + node.people.length + (node.childIds.length?0.3:0);
+    node.childIds.forEach(cid=>walk(state.nodes[cid], depth+1));
+  }
+  if(state.rootId) walk(state.nodes[state.rootId], 0);
+  const widestGen = Math.max(1, ...Object.values(genWidths));
+  const cardMM = 38; // ширина карточки + зазор на печати
+  const capacityAcrossWidth = Math.floor(selectedPaper.w / cardMM);
+  const total = Object.values(state.nodes).reduce((s,n)=>s+n.people.length,0);
+  const note = document.getElementById('capacityNote');
+  if(widestGen > capacityAcrossWidth){
+    note.className = 'capacity-note warn';
+    note.textContent = `На этом листе самое широкое поколение (~${Math.round(widestGen)} чел.) может не поместиться в один ряд (ориентировочно влезает ~${capacityAcrossWidth}). Попробуйте больший формат или альбомную ориентацию.`;
+  } else {
+    note.className = 'capacity-note';
+    note.textContent = `В древе сейчас ${total} чел. — ориентировочно помещается на этот лист (до ~${capacityAcrossWidth} карточек в ряд).`;
+  }
+}
+
+async function captureTreeCanvas(scale){
+  return html2canvas(document.getElementById('treeInner'), {
+    scale: scale, backgroundColor: '#e9e1cd', useCORS:true
+  });
+}
+
+async function exportPDF(){
+  const btn = event.target; const oldText = btn.textContent; btn.textContent='Готовим...'; btn.disabled=true;
+  try{
+    const canvas = await captureTreeCanvas(2);
+    const { jsPDF } = window.jspdf;
+    const orient = selectedPaper.w > selectedPaper.h ? 'landscape' : 'portrait';
+    const pdf = new jsPDF({ orientation:orient, unit:'mm', format:[selectedPaper.w, selectedPaper.h] });
+    const pageW = selectedPaper.w, pageH = selectedPaper.h;
+    const imgRatio = canvas.width/canvas.height;
+    let drawW = pageW - 10, drawH = drawW/imgRatio;
+    if(drawH > pageH - 10){ drawH = pageH-10; drawW = drawH*imgRatio; }
+    const offX = (pageW-drawW)/2, offY = (pageH-drawH)/2;
+    pdf.addImage(canvas.toDataURL('image/jpeg',0.92), 'JPEG', offX, offY, drawW, drawH);
+    pdf.save('family-tree.pdf');
+  } catch(e){ alert('Не получилось создать PDF: '+e.message); }
+  btn.textContent = oldText; btn.disabled=false;
+}
+
+async function exportPNG(){
+  const btn = event.target; const oldText = btn.textContent; btn.textContent='Готовим...'; btn.disabled=true;
+  try{
+    const canvas = await captureTreeCanvas(2.5);
+    const link = document.createElement('a');
+    link.download = 'family-tree.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  } catch(e){ alert('Не получилось создать PNG: '+e.message); }
+  btn.textContent = oldText; btn.disabled=false;
+}
+
+render();
+</script>
+</body>
+</html>
