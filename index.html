@@ -137,10 +137,10 @@
   .sheet .actions .delete{ background:transparent; color:#a33; border:1px solid #a33; }
   .hint-line{ font-size:12px; color:var(--ink-soft); margin-top:4px; }
 
-  .paper-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+  .paper-grid{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:8px; }
   .paper-opt{
     padding:10px; border-radius:10px; border:1px solid var(--line-soft); background:var(--card);
-    font-size:13px; text-align:left;
+    font-size:13px; text-align:center;
   }
   .paper-opt.selected{ border-color:var(--wine); background:rgba(122,48,48,.08); }
   .paper-opt b{ display:block; font-family:'Cormorant Garamond', serif; font-size:16px; }
@@ -541,13 +541,14 @@ if(document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleDra
 new ResizeObserver(scheduleDraw).observe(treeInnerEl);
 
 /* ===================== экспорт / печать ===================== */
+/* Ориентация листа выбирается только размером (A4/A3/A2) — портрет/альбом
+   подбирается автоматически под фактическую форму дерева при экспорте,
+   так как родословное древо почти всегда шире, чем выше, и жёстко
+   заданная "портретная" бумага почти всегда даёт огромные пустые поля. */
 const PAPERS = [
-  { id:'a4p', label:'A4', sub:'портрет', w:210, h:297 },
-  { id:'a4l', label:'A4', sub:'альбом',  w:297, h:210 },
-  { id:'a3p', label:'A3', sub:'портрет', w:297, h:420 },
-  { id:'a3l', label:'A3', sub:'альбом',  w:420, h:297 },
-  { id:'a2p', label:'A2', sub:'портрет', w:420, h:594 },
-  { id:'a2l', label:'A2', sub:'альбом',  w:594, h:420 },
+  { id:'a4', label:'A4', w:210, h:297 },
+  { id:'a3', label:'A3', w:297, h:420 },
+  { id:'a2', label:'A2', w:420, h:594 },
 ];
 let selectedPaper = PAPERS[0];
 
@@ -555,7 +556,7 @@ function openExport(){
   const grid = document.getElementById('paperGrid');
   grid.innerHTML = PAPERS.map(p=>`
     <button class="paper-opt ${p.id===selectedPaper.id?'selected':''}" onclick="selectPaper('${p.id}')">
-      <b>${p.label}</b>${p.sub}
+      <b>${p.label}</b>
     </button>`).join('');
   updateCapacityNote();
   showSheet('exportSheet');
@@ -565,7 +566,8 @@ function selectPaper(id){
   openExport();
 }
 function updateCapacityNote(){
-  // грубая оценка: карточка ~34x18мм на печати + отступы, оцениваем по самой широкой генерации
+  // грубая оценка: карточка ~34x18мм на печати + отступы, оцениваем по самой широкой генерации.
+  // лист всегда считаем в его более широкой (альбомной) ориентации — так же, как реально ляжет при экспорте.
   const genWidths = {};
   function walk(node, depth){
     genWidths[depth] = (genWidths[depth]||0) + node.people.length + (node.childIds.length?0.3:0);
@@ -574,16 +576,41 @@ function updateCapacityNote(){
   if(state.rootId) walk(state.nodes[state.rootId], 0);
   const widestGen = Math.max(1, ...Object.values(genWidths));
   const cardMM = 38; // ширина карточки + зазор на печати
-  const capacityAcrossWidth = Math.floor(selectedPaper.w / cardMM);
+  const landscapeWidth = Math.max(selectedPaper.w, selectedPaper.h);
+  const capacityAcrossWidth = Math.floor(landscapeWidth / cardMM);
   const total = Object.values(state.nodes).reduce((s,n)=>s+n.people.length,0);
   const note = document.getElementById('capacityNote');
   if(widestGen > capacityAcrossWidth){
     note.className = 'capacity-note warn';
-    note.textContent = `На этом листе самое широкое поколение (~${Math.round(widestGen)} чел.) может не поместиться в один ряд (ориентировочно влезает ~${capacityAcrossWidth}). Попробуйте больший формат или альбомную ориентацию.`;
+    note.textContent = `На этом листе самое широкое поколение (~${Math.round(widestGen)} чел.) может не поместиться в один ряд (ориентировочно влезает ~${capacityAcrossWidth}). Попробуйте больший формат.`;
   } else {
     note.className = 'capacity-note';
-    note.textContent = `В древе сейчас ${total} чел. — ориентировочно помещается на этот лист (до ~${capacityAcrossWidth} карточек в ряд).`;
+    note.textContent = `В древе сейчас ${total} чел. — ориентировочно помещается на этот лист (до ~${capacityAcrossWidth} карточек в ряд, лист автоматически развернётся горизонтально при экспорте).`;
   }
+}
+
+/* Универсальная выдача файла: на iOS (особенно в режиме "с экрана Домой")
+   обычное скачивание через <a download> иногда сохраняет файл без
+   расширения — правильный способ отдать файл там, где он есть,
+   через нативное меню "Поделиться" (Web Share API), которое
+   корректно передаёт имя и тип файла. Если оно недоступно (десктоп-
+   браузеры) — используем обычное скачивание как раньше. */
+async function deliverFile(blob, filename, mime){
+  const file = new File([blob], filename, { type: mime });
+  if(navigator.canShare && navigator.canShare({ files:[file] })){
+    try{
+      await navigator.share({ files:[file], title:'Родословное древо' });
+      return;
+    }catch(e){
+      if(e && e.name === 'AbortError') return; // пользователь сам закрыл шторку — не ошибка
+      // если share не удался по другой причине — падаем в обычное скачивание ниже
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = filename;
+  document.body.appendChild(link); link.click(); document.body.removeChild(link);
+  setTimeout(()=>URL.revokeObjectURL(url), 5000);
 }
 
 async function captureTreeCanvas(scale){
@@ -597,15 +624,22 @@ async function exportPDF(){
   try{
     const canvas = await captureTreeCanvas(2);
     const { jsPDF } = window.jspdf;
-    const orient = selectedPaper.w > selectedPaper.h ? 'landscape' : 'portrait';
-    const pdf = new jsPDF({ orientation:orient, unit:'mm', format:[selectedPaper.w, selectedPaper.h] });
-    const pageW = selectedPaper.w, pageH = selectedPaper.h;
+    const canvasIsWide = canvas.width >= canvas.height;
+    // подбираем ориентацию листа под фактическую форму дерева, а не под
+    // то, что подписано на кнопке выбора размера — иначе широкое дерево
+    // на "портретном" листе даёт крошечную картинку с пустыми полями
+    let pageW = Math.min(selectedPaper.w, selectedPaper.h);
+    let pageH = Math.max(selectedPaper.w, selectedPaper.h);
+    if(canvasIsWide){ [pageW, pageH] = [pageH, pageW]; }
+    const orient = pageW > pageH ? 'landscape' : 'portrait';
+    const pdf = new jsPDF({ orientation:orient, unit:'mm', format:[pageW, pageH] });
     const imgRatio = canvas.width/canvas.height;
     let drawW = pageW - 10, drawH = drawW/imgRatio;
     if(drawH > pageH - 10){ drawH = pageH-10; drawW = drawH*imgRatio; }
     const offX = (pageW-drawW)/2, offY = (pageH-drawH)/2;
     pdf.addImage(canvas.toDataURL('image/jpeg',0.92), 'JPEG', offX, offY, drawW, drawH);
-    pdf.save('family-tree.pdf');
+    const blob = pdf.output('blob');
+    await deliverFile(blob, 'family-tree.pdf', 'application/pdf');
   } catch(e){ alert('Не получилось создать PDF: '+e.message); }
   btn.textContent = oldText; btn.disabled=false;
 }
@@ -614,10 +648,8 @@ async function exportPNG(){
   const btn = event.target; const oldText = btn.textContent; btn.textContent='Готовим...'; btn.disabled=true;
   try{
     const canvas = await captureTreeCanvas(2.5);
-    const link = document.createElement('a');
-    link.download = 'family-tree.png';
-    link.href = canvas.toDataURL('image/png');
-    link.click();
+    const blob = await new Promise(res=> canvas.toBlob(res, 'image/png'));
+    await deliverFile(blob, 'family-tree.png', 'image/png');
   } catch(e){ alert('Не получилось создать PNG: '+e.message); }
   btn.textContent = oldText; btn.disabled=false;
 }
